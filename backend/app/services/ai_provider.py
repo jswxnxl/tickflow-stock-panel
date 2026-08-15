@@ -287,10 +287,18 @@ async def _stream_openai(
     req_messages = list(messages)
 
     async def _iter(stream):
+        has_content = False
         async for chunk in stream:
             delta = chunk.choices[0].delta if chunk.choices else None
-            if delta and delta.content:
+            if not delta:
+                continue
+            if delta.content:
+                has_content = True
                 yield delta.content
+            elif not has_content:
+                reasoning = getattr(delta, "reasoning_content", None)
+                if reasoning:
+                    yield reasoning
 
     try:
         stream = await client.chat.completions.create(
@@ -314,8 +322,12 @@ async def _stream_openai(
             raise
 
     try:
+        yielded_any = False
         async for piece in _iter(stream):
+            yielded_any = True
             yield piece
+        if not yielded_any:
+            raise RuntimeError("AI 服务返回空响应,请检查模型名称/API Key/额度")
     except Exception as exc:
         if _is_openai_transport_error(exc):
             raise RuntimeError(_format_openai_error(exc)) from exc
